@@ -338,14 +338,19 @@ tasks.register('verifyVendoredParity') {
 // com.mirth.tools.header.HeaderTask), so it was not ported.
 
 //INSTALLERS
+//Prepares server/setup for distribution. 
+gradle.taskGraph.whenReady { taskGraph ->
+    if (taskGraph.hasTask(':prepareServerBundle') && !rootProject.disableSigning) {
+        rootProject.disableSigning = true
+    }
+}
+
 tasks.register('prepareServerBundle') {
-    dependsOn ':server:stageSetup',
-              ':server:serverJar',
-              ':server:launcherJar',
-              ':server:cryptoJar',
-              ':server:clientCoreJar',
-              ':server:userutilSourcesJar',
-              ':server:dbconfJar'
+    dependsOn ':donkey:assemble',
+              ':command:assemble',
+              ':server:createSetup',
+              copyFinalArtifactsBack,
+              'verifyVendoredParity'
     description = 'Compile JARs from server and prepares directory server/setup.'
 }
 // tar.gz package 
@@ -424,7 +429,7 @@ tasks.register('distDeb', Exec) {
     def resourcesDir = file("${project(':server').projectDir}/distribution/linux/deb")
     def setupDir = file("${project(':server').projectDir}/setup")
     def stagingInput = file("${buildDir}/tmp/deb-input")
-    def version = project.hasProperty('version') ? project.version : "4.7.0"
+    def version = (project.findProperty('version') && project.version != 'unspecified') ? project.version : "4.7.0"
     def arch = System.getProperty("os.arch") == "aarch64" ? "arm64" : "amd64"
     def outDebFile = file("${outputDir}/openintegrationengine_${version}-1_${arch}.deb")
 
@@ -449,7 +454,7 @@ tasks.register('distDeb', Exec) {
         '--app-version', version,
         '--description', 'Open Integration Engine Server',
         '--vendor', 'OpenIntegrationEngine',
-        '--input', setupDir.absolutePath,
+        '--input', stagingInput.absolutePath,
         '--main-jar', 'mirth-server-launcher.jar',
         '--main-class', 'com.mirth.connect.server.launcher.MirthLauncher',
         '--dest', outputDir.absolutePath,
@@ -622,7 +627,7 @@ winInstallerVariants.each { variant ->
                 '''
 
             ant.get(
-                src: "https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe",
+                src: "https://github.com/winsw/winsw/releases/download/v2.12.0/${variant.winsw}",
                 dest: file("${winDistDir}/oieservice.exe"),
                 skipexisting: true
             )
@@ -633,6 +638,7 @@ winInstallerVariants.each { variant ->
 
             exec {
                 commandLine 'docker', 'run', '--rm',
+                            '--security-opt', 'seccomp=unconfined',
                             '-v', "${winDistDir.absolutePath}:/work",
                             'amake/innosetup',
                             "/DOutputBaseFilename=${baseFileName}",
