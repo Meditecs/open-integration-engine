@@ -1,0 +1,45 @@
+name: Build and Release Open Integration Engine Installers
+
+on:
+  push:
+    tags:
+      - v*
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package-installers:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        task: [distDeb, distInstallerSh, distWindows, distMac]
+
+    steps:
+      - name: Code checkout
+        uses: actions/checkout@v7
+
+      - name: Configure Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: "temurin"
+          java-version: "17"
+          cache: "gradle"
+
+      - name: Install deb dependencies
+        if: matrix.task == 'distDeb'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot dpkg-dev
+
+      - name: Install dmg dependencies
+        if: matrix.task == 'distMac'
+        run: sudo apt-get update && sudo apt-get install -y genisoimage
+
+      - name: Run ${{ matrix.task }}
+        run: ./gradlew ${{ matrix.task }} -PdisableSigning=true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-${{ matrix.task }}
+          path: build/distributions/*
