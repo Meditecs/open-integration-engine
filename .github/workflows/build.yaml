@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - v*
   pull_request:
     branches:
       - main
@@ -11,11 +13,14 @@ on:
 # Every job builds the same Dockerfile, so this must match across jobs or they
 # miss each other's build cache.
 env:
-  GRADLE_BUILD_ARGS: ${{ github.ref != 'refs/heads/main' && '-PdisableSigning=true -Pcoverage=true' || '' }}
+  GRADLE_BUILD_ARGS: ${{ github.ref != 'refs/heads/main' && '-PdisableSigning=true -Pcoverage=true' || '-PdisableSigning=true' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
 
     outputs:
       configurations: ${{ steps.configurations.outputs.names }}
@@ -46,6 +51,21 @@ jobs:
             --target build-output-export \
             --output type=local,dest=docker-build-output \
             .
+      - name: Sign server/setup JARs
+        uses: ./.github/actions/sign-setup-jars
+        with:
+          setup-dir: docker-build-output/app/server/setup
+          signing-mode: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'auto' || 'ephemeral' }}
+          storetype: ${{ vars.SIGNING_STORETYPE }}
+          keystore: ${{ vars.SIGNING_KEYSTORE }}
+          provider-arg: ${{ vars.SIGNING_PROVIDER_ARG }}
+          alias: ${{ vars.SIGNING_ALIAS }}
+          storepass: ${{ secrets.SIGNING_STOREPASS }}
+          keypass: ${{ secrets.SIGNING_KEYPASS }}
+          certchain: ${{ secrets.SIGNING_CERT_CHAIN || vars.SIGNING_CERTCHAIN }}
+          tsa-url: ${{ vars.SIGNING_TSA_URL }}
+          gcp-wif-provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          gcp-sa-email: ${{ secrets.GCP_SA_EMAIL }}
 
       - name: Package distribution
         run: tar czf openintegrationengine.tar.gz -C docker-build-output/app/server setup --transform 's|^setup|openintegrationengine/|'
@@ -113,12 +133,12 @@ jobs:
 
     steps:
       - name: Upload Event File
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: Event File
           path: ${{ github.event_path }}
       - name: Merge Test Results
-        uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact/merge@v7
         with:
           name: Test Results
           pattern: Test Results (*)

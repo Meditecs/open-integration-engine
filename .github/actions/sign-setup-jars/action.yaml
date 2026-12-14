@@ -1,0 +1,137 @@
+name: Sign server/setup JARs
+description: >
+  Signs all JAR files in server/setup outside of Gradle using jarsigner and Jsign's JCA provider (net.jsign.jca.JsignJcaProvider), a local keystore, or an ephemeral self-signed certificate when no CA is configured yet.
+
+
+inputs:
+  setup-dir:
+    description: Path to the assembled server/setup directory
+    required: false
+    default: server/setup
+  signing-mode:
+    description: Signing mode (auto, jsign, keystore, ephemeral, skip)
+    required: false
+    default: auto
+  jsign-version:
+    description: Version of ebourg/jsign to download for JsignJcaProvider
+    required: false
+    default: "7.6"
+  jsign-sha256:
+    description: Optional SHA-256 checksum to verify the downloaded Jsign JAR
+    required: false
+    default: ""
+  storetype:
+    description: >
+      Jsign store type (e.g. AZUREKEYVAULT, TRUSTEDSIGNING, AWS, GOOGLECLOUD, DIGICERTONE, 
+      ESIGNER, HASHICORPVAULT, PKCS11) or local keystore type (PKCS12, JKS)
+
+
+    required: false
+    default: ""
+  keystore:
+    description: Keystore path/URL or NONE (for Jsign cloud/HSM providers)
+    required: false
+    default: ""
+  provider-arg:
+    description: Optional -providerArg value passed to JsignJcaProvider
+    required: false
+    default: ""
+  alias:
+    description: Certificate or key alias
+    required: false
+    default: ""
+  storepass:
+    description: Keystore password or cloud/token credential
+    required: false
+    default: ""
+  keypass:
+    description: Optional key password
+    required: false
+    default: ""
+  certchain:
+    description: Certificate chain file path (.pem/.p7b) or inline PEM content
+    required: false
+    default: ""
+  tsa-url:
+    description: Timestamp authority URL
+    required: false
+    default: ""
+  gcp-wif-provider:
+    description: >
+      Optional Google Cloud Workload Identity Federation provider for OIDC auth when storetype is GOOGLECLOUD
+
+
+    required: false
+    default: ""
+  gcp-sa-email:
+    description: >
+      Optional Google Cloud service account email for OIDC auth when storetype is GOOGLECLOUD
+
+
+    required: false
+    default: ""
+  verify:
+    description: Verify each signed JAR with jarsigner -verify
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Authenticate to Google Cloud (OIDC)
+      if: inputs.storetype == 'GOOGLECLOUD' && inputs.gcp-wif-provider != '' && inputs.gcp-sa-email != ''
+      id: gcp-auth
+      uses: google-github-actions/auth@v2
+      with:
+        workload_identity_provider: ${{ inputs.gcp-wif-provider }}
+        service_account: ${{ inputs.gcp-sa-email }}
+        token_format: access_token
+
+    - name: Determine if Jsign is needed
+      id: check-jsign
+      shell: bash
+      run: |
+        if [[ "${{ inputs.signing-mode }}" == "jsign" ]] || \
+           [[ "${{ inputs.signing-mode }}" == "auto" && -n "${{ inputs.storetype }}" && "${{ inputs.storetype }}" != "PKCS12" && "${{ inputs.storetype }}" != "JKS" ]]; then
+          echo "needed=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "needed=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Cache Jsign
+      if: steps.check-jsign.outputs.needed == 'true'
+      id: cache-jsign
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/jsign
+        key: jsign-${{ inputs.jsign-version }}-${{ inputs.jsign-sha256 || 'unverified' }}
+
+    - name: Download Jsign
+      if: steps.check-jsign.outputs.needed == 'true' && steps.cache-jsign.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        mkdir -p "${{ runner.temp }}/jsign"
+        JAR_PATH="${{ runner.temp }}/jsign/jsign-${{ inputs.jsign-version }}.jar"
+        curl -fsSL \
+          "https://github.com/ebourg/jsign/releases/download/${{ inputs.jsign-version }}/jsign-${{ inputs.jsign-version }}.jar" \
+          -o "$JAR_PATH"
+        if [[ -n "${{ inputs.jsign-sha256 }}" ]]; then
+          echo "${{ inputs.jsign-sha256 }}  $JAR_PATH" | sha256sum -c -
+        fi
+
+    - name: Sign server/setup JARs
+      shell: bash
+      env:
+        SETUP_DIR: ${{ inputs.setup-dir }}
+        SIGNING_MODE: ${{ inputs.signing-mode }}
+        JSIGN_JAR: ${{ steps.check-jsign.outputs.needed == 'true' && format('{0}/jsign/jsign-{1}.jar', runner.temp, inputs.jsign-version) || '' }}
+        SIGNING_STORETYPE: ${{ inputs.storetype }}
+        SIGNING_KEYSTORE: ${{ inputs.keystore }}
+        SIGNING_PROVIDER_ARG: ${{ inputs.provider-arg }}
+        SIGNING_ALIAS: ${{ inputs.alias }}
+        SIGNING_STOREPASS: ${{ inputs.storepass || steps.gcp-auth.outputs.access_token }}
+        SIGNING_KEYPASS: ${{ inputs.keypass }}
+        SIGNING_CERTCHAIN: ${{ inputs.certchain }}
+        SIGNING_TSA_URL: ${{ inputs.tsa-url }}
+        VERIFY_SIGNED_JARS: ${{ inputs.verify }}
+      run: bash "${{ github.workspace }}/ci/sign-setup-jars.sh"
