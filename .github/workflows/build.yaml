@@ -60,10 +60,10 @@ jobs:
           keystore: ${{ vars.SIGNING_KEYSTORE }}
           provider-arg: ${{ vars.SIGNING_PROVIDER_ARG }}
           alias: ${{ vars.SIGNING_ALIAS }}
+          tsa-url: ${{ vars.SIGNING_TSA_URL }}
           storepass: ${{ secrets.SIGNING_STOREPASS }}
           keypass: ${{ secrets.SIGNING_KEYPASS }}
           certchain: ${{ secrets.SIGNING_CERT_CHAIN || vars.SIGNING_CERTCHAIN }}
-          tsa-url: ${{ vars.SIGNING_TSA_URL }}
           gcp-wif-provider: ${{ secrets.GCP_WIF_PROVIDER }}
           gcp-sa-email: ${{ secrets.GCP_SA_EMAIL }}
 

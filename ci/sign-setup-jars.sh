@@ -269,7 +269,7 @@ for jar_file in "${JARS[@]}"; do
     echo "Warning: Signing $jar_file failed (attempt $attempt/$MAX_TSA_RETRIES), retrying in 2s..." >&2
     sleep 2
   done
-
+  # Checks if a file is already signed
   if [[ "$VERIFY_SIGNED_JARS" == "true" ]]; then
     if ! jarsigner -verify "$jar_file" >/dev/null 2>&1; then
       echo "Error: Signature verification failed for $jar_file." >&2
