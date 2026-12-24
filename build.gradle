@@ -429,7 +429,7 @@ tasks.register('distDeb', Exec) {
     def resourcesDir = file("${project(':server').projectDir}/distribution/linux/deb")
     def setupDir = file("${project(':server').projectDir}/setup")
     def stagingInput = file("${buildDir}/tmp/deb-input")
-    def version = (project.findProperty('version') && project.version != 'unspecified') ? project.version : "4.7.0"
+    def version = project.hasProperty('version') ? project.version : "4.7.0"
     def arch = System.getProperty("os.arch") == "aarch64" ? "arm64" : "amd64"
     def outDebFile = file("${outputDir}/openintegrationengine_${version}-1_${arch}.deb")
 
@@ -445,6 +445,10 @@ tasks.register('distDeb', Exec) {
             from(setupDir)
             into(stagingInput)
             exclude 'distribution/**', '*.exe', '*.bat', '*.ps1', 'oieservice*'
+        }
+        copy {
+            from("${resourcesDir}/openintegrationengine.service")
+            into("${stagingInput}/conf")
         }
     }
 
