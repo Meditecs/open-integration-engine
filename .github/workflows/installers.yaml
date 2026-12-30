@@ -15,17 +15,34 @@ permissions:
 jobs:
   prepare-and-sign:
     if: >-
-      github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
 
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve-version.outputs.version }}
+
     steps:
       - name: Code checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
 
-      # 1. If comes from workflow_run (tag v*), reuses the compiled oie-build and signed by build.yaml
+      - name: Resolve package version
+        id: resolve-version
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_run" && "${{ github.event.workflow_run.head_branch }}" == v* ]]; then
+            VERSION="${{ github.event.workflow_run.head_branch }}"
+            VERSION="${VERSION#v}"
+          elif [[ "${{ github.ref_name }}" == v* ]]; then
+            VERSION="${{ github.ref_name }}"
+            VERSION="${VERSION#v}"
+          else
+            VERSION="$(awk -F= '/^version=/{print $2; exit}' gradle.properties | tr -d '[:space:]')"
+          fi
+          echo "version=${VERSION:-4.7.0}" >> "$GITHUB_OUTPUT"
+
+      # 1. On workflow_run (tag v*), reuse the pre-signed oie-build artifact from build.yaml.
       - name: Download signed oie-build from Build workflow
         if: github.event_name == 'workflow_run'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -40,18 +57,31 @@ jobs:
           mkdir -p server/setup
           tar xzf openintegrationengine.tar.gz -C server/setup --strip-components=1
 
-      # 2. If it's a manual execution (workflow_dispatch), compile and sign.
+      # 2. On manual workflow_dispatch, build and sign server/setup from source.
       - name: Configure Java 17
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c #v6.0.0
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
         with:
           distribution: "temurin"
           java-version: "17"
           cache: "gradle"
 
-      - name: Prepare server bundle
+      - name: Build server bundle
         if: github.event_name == 'workflow_dispatch'
-        run: ./gradlew prepareServerBundle -PdisableSigning=true
+        run: ./gradlew build -PdisableTests=true -PdisableSigning=true
+
+      - name: Authenticate to Google Cloud (OIDC)
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          vars.SIGNING_STORETYPE == 'GOOGLECLOUD' &&
+          secrets.GCP_WIF_PROVIDER != '' &&
+          secrets.GCP_SA_EMAIL != ''
+        id: gcp-auth
+        uses: google-github-actions/auth@f112390a2df9932162083945e46d439060d66ec2 # v2.1.4
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SA_EMAIL }}
+          token_format: access_token
 
       - name: Sign server/setup JARs
         if: github.event_name == 'workflow_dispatch'
@@ -63,11 +93,9 @@ jobs:
           provider-arg: ${{ vars.SIGNING_PROVIDER_ARG }}
           alias: ${{ vars.SIGNING_ALIAS }}
           tsa-url: ${{ vars.SIGNING_TSA_URL }}
-          storepass: ${{ secrets.SIGNING_STOREPASS }}
+          storepass: ${{ secrets.SIGNING_STOREPASS || steps.gcp-auth.outputs.access_token }}
           keypass: ${{ secrets.SIGNING_KEYPASS }}
           certchain: ${{ secrets.SIGNING_CERT_CHAIN || vars.SIGNING_CERTCHAIN }}
-          gcp-wif-provider: ${{ secrets.GCP_WIF_PROVIDER }}
-          gcp-sa-email: ${{ secrets.GCP_SA_EMAIL }}
 
       - name: Archive signed server/setup bundle
         run: tar czf signed-server-setup.tar.gz server/setup
@@ -85,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [distPackage, distDeb, distInstallerSh, distWindows, distMac]
+        target: [tar, deb, sh, windows, mac]
 
     steps:
       - name: Code checkout
@@ -94,18 +122,18 @@ jobs:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
 
       - name: Configure Java 17
+        if: matrix.target == 'tar' || matrix.target == 'deb'
         uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
         with:
           distribution: "temurin"
           java-version: "17"
-          cache: "gradle"
 
       - name: Install deb dependencies
-        if: matrix.task == 'distDeb'
+        if: matrix.target == 'deb'
         run: sudo apt-get update && sudo apt-get install -y fakeroot dpkg-dev
 
       - name: Install dmg dependencies
-        if: matrix.task == 'distMac'
+        if: matrix.target == 'mac'
         run: sudo apt-get update && sudo apt-get install -y genisoimage
 
       - name: Download signed server/setup bundle
@@ -116,11 +144,15 @@ jobs:
       - name: Extract signed server/setup bundle
         run: tar xzf signed-server-setup.tar.gz && rm -f signed-server-setup.tar.gz
 
-      - name: Package ${{ matrix.task }}
-        run: ./gradlew ${{ matrix.task }} -x prepareServerBundle -PdisableSigning=true
+      - name: Package ${{ matrix.target }}
+        run: |
+          bash "tools/packaging/build-${{ matrix.target }}.sh" \
+            --setup-dir server/setup \
+            --version "${{ needs.prepare-and-sign.outputs.version }}" \
+            --output-dir build/distributions
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: installer-${{ matrix.task }}
+          name: installer-${{ matrix.target }}
           path: build/distributions/*

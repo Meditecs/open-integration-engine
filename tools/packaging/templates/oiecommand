@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -e
+
+SCRIPT_PATH="$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || echo "$0")"
+DIR_BASE="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+
+if [[ -d "$DIR_BASE/lib/app" && -f "$DIR_BASE/lib/app/mirth-cli-launcher.jar" ]]; then
+  APP_DIR="$DIR_BASE/lib/app"
+else
+  APP_DIR="$DIR_BASE"
+fi
+
+JAVA_CMD="${OIE_JAVA_PATH:-}"
+if [[ -z "$JAVA_CMD" && -x "$DIR_BASE/lib/runtime/bin/java" ]]; then
+  JAVA_CMD="$DIR_BASE/lib/runtime/bin/java"
+elif [[ -z "$JAVA_CMD" && -x "$DIR_BASE/jre/bin/java" ]]; then
+  JAVA_CMD="$DIR_BASE/jre/bin/java"
+elif [[ -z "$JAVA_CMD" && -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java" ]]; then
+  JAVA_CMD="$JAVA_HOME/bin/java"
+elif [[ -z "$JAVA_CMD" ]]; then
+  JAVA_CMD="java"
+fi
+
+cd "$APP_DIR"
+exec "$JAVA_CMD" -jar "$APP_DIR/mirth-cli-launcher.jar" "$@"

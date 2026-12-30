@@ -45,6 +45,5 @@ case "$1" in
     stop)    stop ;;
     restart) stop; start ;;
     status)  status ;;
-    *) echo "Uso: $0 {start|stop|restart|status}" ; exit 1 ;;
+    *) echo "Usage: $0 {start|stop|restart|status}" ; exit 1 ;;
 esac
-EOF

@@ -1,5 +1,7 @@
 #define MyAppName "Open Integration Engine"
-#define MyAppVersion "4.7.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "4.7.0"
+#endif
 #define MyAppPublisher "Open Integration Engine Project"
 #define MyAppURL "https://openintegrationengine.org"
 #define MyAppExeName "oieservice.exe"
@@ -36,20 +38,18 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [CustomMessages]
 english.DeleteDataPrompt=Do you also want to remove local data, certificates, and configuration files?
-spanish.DeleteDataPrompt=¿Desea eliminar también los datos locales, certificados y registros de configuración?
-english.DeleteDataCheckbox=Delete all data, certificates, and configuration files (clean uninstall)
-spanish.DeleteDataCheckbox=Eliminar todos los datos locales, certificados y archivos de configuración (desinstalación limpia)
+spanish.DeleteDataPrompt=¿Desea eliminar también los datos locales, certificados y archivos de configuración?
 
 [Files]
-; 1. Compress JRE folder tree
+; 1. Bundle JRE directory when IncludeJre is enabled
 #if IncludeJre == "true"
 Source: "jre\*"; DestDir: "{app}\jre"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
 
-; 2. Copy everything except installer and scripts not related to Windows, conf or jre
+; 2. Copy application files excluding installer scripts, Unix launchers, conf, and jre
 Source: "*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "installer.iss,installer\*,conf\*,oieserver,oieserver.ps1,jre\*"
 
-; 3. Copy conf with rule 'No overwrite' to harness previous installations
+; 3. Preserve existing configuration files during upgrades
 Source: "conf\*"; DestDir: "{app}\conf"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
 
 [Dirs]
@@ -65,25 +65,36 @@ Name: "{group}\{#MyAppName} CLI"; Filename: "java.exe"; Parameters: "-jar ""{app
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 
 [Run]
-; Install and start service when finishing installation
 Filename: "{app}\{#MyAppExeName}"; Parameters: "install"; Flags: runhidden
 Filename: "{app}\{#MyAppExeName}"; Parameters: "start"; Flags: runhidden
 
 [UninstallRun]
-; 1. Stop service WinSW
 Filename: "{app}\{#MyAppExeName}"; Parameters: "stop"; Flags: runhidden
-; 2. Force any Java or WinSW process termination that still stores log files. 
 Filename: "taskkill.exe"; Parameters: "/F /IM {#MyAppExeName} /T"; Flags: runhidden
-Filename: "taskkill.exe"; Parameters: "/F /IM java.exe /T"; Flags: runhidden
-Filename: "taskkill.exe"; Parameters: "/F /IM javaw.exe /T"; Flags: runhidden
-; 3. Uninstall Windows service
 Filename: "{app}\{#MyAppExeName}"; Parameters: "uninstall"; Flags: runhidden
 
 [UninstallDelete]
-; Selective deletion checked by Inno Setup
-Type: filesandordirs; Name: "{app}\appdata"
-Type: filesandordirs; Name: "{app}\logs"
-Type: filesandordirs; Name: "{app}\conf"
 Type: filesandordirs; Name: "{app}\jre"
 Type: files; Name: "{app}\*.*"
 Type: dirifempty; Name: "{app}"
+
+[Code]
+var
+  DeleteUserData: Boolean;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  DeleteUserData := MsgBox(CustomMessage('DeleteDataPrompt'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and DeleteUserData then
+  begin
+    DelTree(ExpandConstant('{app}\appdata'), True, True, True);
+    DelTree(ExpandConstant('{app}\logs'), True, True, True);
+    DelTree(ExpandConstant('{app}\conf'), True, True, True);
+    RemoveDir(ExpandConstant('{app}'));
+  end;
+end;

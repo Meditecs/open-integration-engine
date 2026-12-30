@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+
+# Stop and disable service before removing files
+if [ -d /run/systemd/system ]; then
+    systemctl stop oieservice.service || true
+    systemctl disable oieservice.service || true
+fi
+
+if [ -f /etc/systemd/system/oieservice.service ]; then
+    rm -f /etc/systemd/system/oieservice.service
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+    fi
+fi
+
+rm -f /usr/local/bin/oieserver /usr/local/bin/oiecommand
+
+exit 0

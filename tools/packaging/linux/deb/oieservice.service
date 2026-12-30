@@ -1,0 +1,17 @@
+[Unit]
+Description=Open Integration Engine Service
+After=network.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/openintegrationengine/lib/app
+Environment=OIE_JAVA_PATH=/opt/openintegrationengine/lib/runtime/bin/java
+ExecStart=/opt/openintegrationengine/lib/app/oieserver
+Restart=always
+RestartSec=10
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

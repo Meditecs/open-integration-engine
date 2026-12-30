@@ -1,7 +1,9 @@
 name: Sign server/setup JARs
 description: >
-  Signs all JAR files in server/setup outside of Gradle using jarsigner and Jsign's JCA provider (net.jsign.jca.JsignJcaProvider), a local keystore, or an ephemeral self-signed certificate when no CA is configured yet.
-
+  Injects JWS manifest attributes and signs JAR files in server/setup outside
+  of Gradle using jarsigner with Jsign's JCA provider
+  (net.jsign.jca.JsignJcaProvider), a local keystore, or an ephemeral
+  self-signed certificate.
 
 inputs:
   setup-dir:
@@ -12,6 +14,14 @@ inputs:
     description: Signing mode (auto, jsign, keystore, ephemeral, skip)
     required: false
     default: auto
+  scope:
+    description: Signing scope (client for client-lib + extensions, or all)
+    required: false
+    default: client
+  manifest:
+    description: Path to JWS manifest attributes file (empty to skip)
+    required: false
+    default: server/custom_manifest.mf
   jsign-version:
     description: Version of ebourg/jsign to download for JsignJcaProvider
     required: false
@@ -19,13 +29,12 @@ inputs:
   jsign-sha256:
     description: Optional SHA-256 checksum to verify the downloaded Jsign JAR
     required: false
-    default: ""
+    default: "6cf58aa080e7ff82656f320cff8d4a3bff30408df8766806dcba3740dd839fa5"
   storetype:
     description: >
-      Jsign store type (e.g. AZUREKEYVAULT, TRUSTEDSIGNING, AWS, GOOGLECLOUD, DIGICERTONE, 
-      ESIGNER, HASHICORPVAULT, PKCS11) or local keystore type (PKCS12, JKS)
-
-
+      Jsign store type (e.g. AZUREKEYVAULT, TRUSTEDSIGNING, AWS, GOOGLECLOUD,
+      DIGICERTONE, ESIGNER, HASHICORPVAULT, PKCS11) or local keystore type
+      (PKCS12, JKS)
     required: false
     default: ""
   keystore:
@@ -53,21 +62,7 @@ inputs:
     required: false
     default: ""
   tsa-url:
-    description: Timestamp authority URL
-    required: false
-    default: ""
-  gcp-wif-provider:
-    description: >
-      Optional Google Cloud Workload Identity Federation provider for OIDC auth when storetype is GOOGLECLOUD
-
-
-    required: false
-    default: ""
-  gcp-sa-email:
-    description: >
-      Optional Google Cloud service account email for OIDC auth when storetype is GOOGLECLOUD
-
-
+    description: Timestamp authority URL (set to "none" to disable)
     required: false
     default: ""
   verify:
@@ -78,15 +73,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Authenticate to Google Cloud (OIDC)
-      if: inputs.storetype == 'GOOGLECLOUD' && inputs.gcp-wif-provider != '' && inputs.gcp-sa-email != ''
-      id: gcp-auth
-      uses: google-github-actions/auth@v2
-      with:
-        workload_identity_provider: ${{ inputs.gcp-wif-provider }}
-        service_account: ${{ inputs.gcp-sa-email }}
-        token_format: access_token
-
     - name: Determine if Jsign is needed
       id: check-jsign
       shell: bash
@@ -101,7 +87,7 @@ runs:
     - name: Cache Jsign
       if: steps.check-jsign.outputs.needed == 'true'
       id: cache-jsign
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ runner.temp }}/jsign
         key: jsign-${{ inputs.jsign-version }}-${{ inputs.jsign-sha256 || 'unverified' }}
@@ -124,12 +110,14 @@ runs:
       env:
         SETUP_DIR: ${{ inputs.setup-dir }}
         SIGNING_MODE: ${{ inputs.signing-mode }}
+        SIGNING_SCOPE: ${{ inputs.scope }}
+        SIGNING_MANIFEST: ${{ inputs.manifest }}
         JSIGN_JAR: ${{ steps.check-jsign.outputs.needed == 'true' && format('{0}/jsign/jsign-{1}.jar', runner.temp, inputs.jsign-version) || '' }}
         SIGNING_STORETYPE: ${{ inputs.storetype }}
         SIGNING_KEYSTORE: ${{ inputs.keystore }}
         SIGNING_PROVIDER_ARG: ${{ inputs.provider-arg }}
         SIGNING_ALIAS: ${{ inputs.alias }}
-        SIGNING_STOREPASS: ${{ inputs.storepass || steps.gcp-auth.outputs.access_token }}
+        SIGNING_STOREPASS: ${{ inputs.storepass }}
         SIGNING_KEYPASS: ${{ inputs.keypass }}
         SIGNING_CERTCHAIN: ${{ inputs.certchain }}
         SIGNING_TSA_URL: ${{ inputs.tsa-url }}

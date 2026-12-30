@@ -1,0 +1,78 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    configure)
+        APP_DIR="/opt/openintegrationengine/lib/app"
+        BIN_DIR="/opt/openintegrationengine/bin"
+        SYSTEMD_DEST="/etc/systemd/system/oieservice.service"
+
+        # Create runtime data directories
+        mkdir -p "$APP_DIR/appdata" "$APP_DIR/logs"
+
+        if [ -f "$APP_DIR/oieserver" ]; then
+            chmod 755 "$APP_DIR/oieserver"
+        fi
+
+        # Link resources toward /opt/openintegrationengine/bin so relative paths resolve
+        if [ -d "$BIN_DIR" ]; then
+            for dir in server-lib conf extensions public_html appdata logs; do
+                if [ -e "$APP_DIR/$dir" ] && [ ! -e "$BIN_DIR/$dir" ]; then
+                    ln -s "$APP_DIR/$dir" "$BIN_DIR/$dir"
+                fi
+            done
+        fi
+
+        # Deploy systemd unit
+        if [ -f "$APP_DIR/conf/oieservice.service" ]; then
+            cp "$APP_DIR/conf/oieservice.service" "$SYSTEMD_DEST"
+        elif [ -f "/opt/openintegrationengine/conf/oieservice.service" ]; then
+            cp "/opt/openintegrationengine/conf/oieservice.service" "$SYSTEMD_DEST"
+        fi
+
+        if [ -f "$SYSTEMD_DEST" ]; then
+            chmod 644 "$SYSTEMD_DEST"
+        fi
+
+        # Expose oieserver and oiecommand globally in PATH
+        if [ -x "$APP_DIR/oieserver" ]; then
+cat << 'EOF' > /usr/local/bin/oieserver
+#!/bin/sh
+cd /opt/openintegrationengine/lib/app || exit 1
+if [ -z "${OIE_JAVA_PATH:-}" ] && [ -x /opt/openintegrationengine/lib/runtime/bin/java ]; then
+    export OIE_JAVA_PATH=/opt/openintegrationengine/lib/runtime/bin/java
+fi
+exec /opt/openintegrationengine/lib/app/oieserver "$@"
+EOF
+            chmod 755 /usr/local/bin/oieserver
+        fi
+
+        cat << 'EOF' > /usr/local/bin/oiecommand
+#!/bin/sh
+cd /opt/openintegrationengine/lib/app || exit 1
+JAVA_CMD="${OIE_JAVA_PATH:-}"
+if [ -z "$JAVA_CMD" ] && [ -x /opt/openintegrationengine/lib/runtime/bin/java ]; then
+    JAVA_CMD="/opt/openintegrationengine/lib/runtime/bin/java"
+elif [ -z "$JAVA_CMD" ]; then
+    JAVA_CMD="java"
+fi
+exec "$JAVA_CMD" -jar /opt/openintegrationengine/lib/app/mirth-cli-launcher.jar "$@"
+EOF
+        chmod 755 /usr/local/bin/oiecommand
+
+        # Register and start service when systemd is active as PID 1
+        if [ -d /run/systemd/system ] && [ -f "$SYSTEMD_DEST" ]; then
+            systemctl daemon-reload
+            systemctl enable oieservice.service
+            systemctl restart oieservice.service || systemctl start oieservice.service || true
+        fi
+        ;;
+
+    abort-upgrade|abort-remove|abort-deconfigure)
+        ;;
+
+    *)
+        ;;
+esac
+
+exit 0
